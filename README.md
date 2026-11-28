@@ -1,14 +1,21 @@
 # zeek-other-conn
 
 A Zeek package that logs the connections Zeek's core `conn.log` does **not**
-record. Zeek's connection logging covers TCP, UDP and ICMP/ICMPv6. Everything
-else is invisible in `conn.log`. This package fills that gap by aggregating:
+record. Zeek's `conn.log` covers TCP, UDP, ICMP/ICMPv6 and, as
+`unknown_transport`, every other IP protocol number. It does not cover non-IP
+Ethernet frames, or the IP protocols for which Zeek creates no connection
+(ESP, Mobility Header, IPv6 No Next Header). This package fills that gap by
+aggregating:
 
-* **Non-TCP/UDP/ICMP IP traffic** — any IP protocol number other than
-  `1` (ICMP), `6` (TCP), `17` (UDP) and `58` (ICMPv6). For example GRE (47),
-  ESP (50), AH (51), OSPF (89), SCTP (132), VRRP (112), and so on.
-* **Pure L2 / non-IP Ethernet frames** — ARP, LLDP, STP, PROFINET, EtherCAT,
+* **Pure L2 / non-IP Ethernet frames**: ARP, LLDP, STP, PROFINET, EtherCAT,
   and any other non-IP EtherType.
+* **IP protocols with no `conn.log` entry** (on by default): ESP (50),
+  IPv6 No Next Header (59) and Mobility Header (135). Zeek creates no
+  connection for these. Configurable with `OtherConn::always_log_protos`.
+* **Optional: other IP protocols** (off by default). Any IP protocol number
+  other than `1`, `6`, `17` and `58`, for example OSPF (89) or SCTP (132).
+  Zeek already logs these in `conn.log` as `unknown_transport`, so enabling
+  this duplicates them. Enable with `OtherConn::include_ip_protos`.
 
 Frames are grouped into flows and written to `other_conn.log`, one row per
 flow. As in `conn.log`, both directions of a conversation map to a single row,
@@ -23,9 +30,8 @@ meaningful, and adds L2 telemetry so no information is lost:
 | Field | Meaning |
 |-------|---------|
 | `ts` | Flow start time |
-| `uid` | Per-flow identifier (`OC-` prefix) |
-| `id.orig_h` / `id.resp_h` | IP addresses (empty for pure-L2 frames) |
-| `id.orig_p` / `id.resp_p` | Always `0` (no transport ports here) |
+| `uid` | Per-flow identifier, random like `conn.log`, starting with `OC` |
+| `id.orig_h` / `id.resp_h` | IP addresses (empty for pure-L2 frames). No port fields. |
 | `proto` | Context tag: `ip` or `non_ip` |
 | `duration` | `last_seen - first_seen` |
 | `orig_bytes` / `resp_bytes` | Bytes per direction |
@@ -50,7 +56,7 @@ L4-only `conn.log` fields (`service`, `conn_state`, `missed_bytes`, `history`,
 ## Installation
 
 ```sh
-zkg install https://github.com/anant-sambhavna/zeek-other-conn
+zkg install https://github.com/sndpbhavyaa/zeek-other-conn
 ```
 
 Or from a local clone:
@@ -76,7 +82,30 @@ redef OtherConn::flush_interval = 30sec;
 
 # Sentinel protocol number used for pure-L2 frames (default 255).
 redef OtherConn::non_ip_proto = 255;
+
+# IP protocols always logged because Zeek's conn.log has no entry for them
+# (default { 50, 59, 135 }).
+redef OtherConn::always_log_protos += { 99 };
+
+# Also log every IP protocol except 1/6/17/58 (default F). Duplicates the
+# "unknown_transport" rows in conn.log.
+redef OtherConn::include_ip_protos = T;
 ```
+
+IPv6 detection uses only the first next-header value. ESP, 59 or 135 behind
+IPv6 extension headers (hop-by-hop, routing, fragment) is not detected.
+
+## Change notes
+
+* Default scope narrowed. Zeek's `conn.log` already records every IP protocol
+  (unknown numbers as `unknown_transport`), so IP protocols such as 46, 89 and
+  132 are no longer logged by default. This removes the duplicate rows.
+* Non-IP frames, and IP protocols 50, 59 and 135, are logged by default.
+* New `OtherConn::always_log_protos` (`&redef`, default `{ 50, 59, 135 }`).
+* New `OtherConn::include_ip_protos` (`&redef`, default `F`). Setting it to
+  `T` restores the previous behavior of logging all IP protocols except
+  1, 6, 17 and 58.
+* The log format is unchanged.
 
 ## Extending
 

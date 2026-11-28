@@ -1,11 +1,14 @@
 ##! other-conn: log the connections that Zeek's core conn.log does not record.
 ##!
 ##! Scope:
-##!   Aggregates every frame EXCEPT the protocols already covered by conn.log
-##!   (TCP=6, UDP=17, ICMP=1, ICMPv6=58) into bidirectional flows and flushes
-##!   them every ``OtherConn::flush_interval`` (default 60s). This captures:
-##!     * non-TCP/UDP/ICMP IP traffic (any other IP protocol number), and
-##!     * pure L2 / non-IP Ethernet frames.
+##!   Aggregates frames that conn.log does not record into bidirectional flows
+##!   and flushes them every ``OtherConn::flush_interval`` (default 60s).
+##!     * Default: pure L2 / non-IP Ethernet frames (ARP, LLDP, STP...) plus
+##!       IP protocols 50 (ESP), 59 (no next header) and 135 (Mobility),
+##!       which Zeek does not put in conn.log. All other IP protocols are in
+##!       conn.log (unknown numbers appear as "unknown_transport").
+##!     * With ``redef OtherConn::include_ip_protos = T;`` IP packets whose
+##!       protocol is not 1/6/17/58 are also logged (duplicates conn.log).
 ##!
 ##! Output (other_conn.log):
 ##!   Uses standard conn.log column naming where meaningful (ts, uid,
@@ -17,7 +20,7 @@
 ##!   port fields (id.orig_p / id.resp_p) are omitted because they are not
 ##!   derivable here.
 ##!
-##!   uid uses Zeek's unique_id() like conn.log (random, e.g. "OCHhAvVGS1DHFjpQ6t"),
+##!   uid uses Zeek's unique_id() like conn.log (random, e.g. "CHhAvVGS1DHFjpQ6t"),
 ##!   so it does not repeat across restarts.
 ##!
 ##!   orig_bytes / orig_ip_bytes (and the resp_ pair) hold the same value:
@@ -34,10 +37,25 @@ export {
     ## How often accumulated flows are written out and cleared.
     const flush_interval = 60sec &redef;
 
+    ## When F (default), only non-IP frames are logged, because Zeek's
+    ## conn.log already records IP protocols other than ESP (50), Mobility
+    ## (135) and IPv6 no-next-header (59). Set to T to also log IP packets
+    ## whose protocol is not 1/6/17/58 (this duplicates conn.log's
+    ## "unknown_transport" entries). Change with:
+    ##   redef OtherConn::include_ip_protos = T;
+    const include_ip_protos = F &redef;
+
+    ## IP protocols that Zeek's core does not put in conn.log (no Connection
+    ## is created): ESP (50), Mobility Header (135), IPv6 No Next Header (59).
+    ## Always logged, even when include_ip_protos is F. For IPv6 only the
+    ## first next-header value is checked, so these behind extension headers
+    ## are not detected.
+    const always_log_protos: set[count] = { 50, 59, 135 } &redef;
+
     ## Sentinel L3 protocol number used for pure L2 / non-IP frames.
     const non_ip_proto: count = 255 &redef;
 
-    ## Prefix for generated uids. "OC" matches conn.log's "C" uid format.
+    ## Prefix for generated uids. "C" matches conn.log's uid format.
     const uid_prefix = "OC" &redef;
 
     ## conn.log-style nested identifier, without ports (the protocols logged
@@ -199,8 +217,13 @@ event raw_packet(p: raw_pkt_hdr)
     if ( p?$ip )
         {
         proto = p$ip$p;
-        # Skip protocols already covered by conn.log.
-        if ( proto == 1 || proto == 6 || proto == 17 )
+        if ( include_ip_protos )
+            {
+            # Skip protocols already covered by conn.log.
+            if ( proto == 1 || proto == 6 || proto == 17 )
+                return;
+            }
+        else if ( proto !in always_log_protos )
             return;
 
         sip = fmt("%s", p$ip$src);
@@ -209,8 +232,13 @@ event raw_packet(p: raw_pkt_hdr)
     else if ( p?$ip6 )
         {
         proto = p$ip6$nxt;
-        # Skip protocols already covered by conn.log.
-        if ( proto == 58 || proto == 6 || proto == 17 )
+        if ( include_ip_protos )
+            {
+            # Skip protocols already covered by conn.log.
+            if ( proto == 58 || proto == 6 || proto == 17 )
+                return;
+            }
+        else if ( proto !in always_log_protos )
             return;
 
         sip = fmt("%s", p$ip6$src);

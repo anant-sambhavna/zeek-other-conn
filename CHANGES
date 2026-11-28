@@ -1,4 +1,15 @@
-1.0.X | 2026-11-19
+1.0.2 | 2026-11-28
+  * Zeek's conn.log already records every IP protocol (unknown numbers as
+    unknown_transport), so other IP protocols (e.g. 46, 89, 132) are no longer
+    logged by default. This removes duplicates with conn.log.
+  * Default scope is now non-IP frames plus IP protocols 50 (ESP), 59 (no next
+    header) and 135 (Mobility), which Zeek does not put in conn.log.
+  * New OtherConn::always_log_protos (&redef, default { 50, 59, 135 }).
+  * New OtherConn::include_ip_protos (&redef, default F). T restores the old
+    behavior: all IP protocols except 1, 6, 17 and 58.
+  * Log format unchanged.
+  
+1.0.1 | 2026-11-19
   * source and dest port remove as not applicable for most L2 and Other IP protocol
   * uid in conn.log format with prifix OC
   * orig_bytes,orig_ip_bytes - same value frame bytes - eht header len same as conn.log
